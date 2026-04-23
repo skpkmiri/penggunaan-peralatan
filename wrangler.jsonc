@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "penggunaan-peralatan",
+  "compatibility_date": "2026-04-23",
+  "observability": {
+    "enabled": true
+  },
+  "assets": {
+    "directory": "rekod penggunaan peralatan"
+  },
+  "compatibility_flags": [
+    "nodejs_compat"
+  ]
+}
