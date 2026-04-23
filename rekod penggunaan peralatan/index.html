@@ -1,0 +1,958 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { initializeApp } from 'firebase/app';
+import { getAnalytics } from 'firebase/analytics';
+import { 
+  getAuth, 
+  onAuthStateChanged, 
+  signInAnonymously, 
+  signInWithCustomToken 
+} from 'firebase/auth';
+import { 
+  getFirestore, 
+  collection, 
+  onSnapshot, 
+  addDoc, 
+  updateDoc, 
+  deleteDoc, 
+  doc, 
+  serverTimestamp 
+} from 'firebase/firestore';
+import { 
+  Calendar, 
+  Clock, 
+  User, 
+  BookOpen, 
+  Monitor, 
+  PenTool, 
+  Printer, 
+  Edit, 
+  Trash2, 
+  Save, 
+  PlusCircle, 
+  Check,
+  X,
+  List,
+  FileText,
+  Briefcase
+} from 'lucide-react';
+
+// --- Konfigurasi Firebase ---
+const firebaseConfig = {
+  apiKey: "AIzaSyDGjvdeTxQ733DsjjTQWKAY96c-dzkggfc",
+  authDomain: "rekod-penggunaan-ict-sekolah.firebaseapp.com",
+  projectId: "rekod-penggunaan-ict-sekolah",
+  storageBucket: "rekod-penggunaan-ict-sekolah.firebasestorage.app",
+  messagingSenderId: "633390675026",
+  appId: "1:633390675026:web:e843e7191a756e4771db8b",
+  measurementId: "G-WYXL1B7SM9"
+};
+const app = initializeApp(firebaseConfig);
+const analytics = typeof window !== 'undefined' ? getAnalytics(app) : null;
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'rekod-ict-sekolah';
+
+// --- Pemalar & Konfigurasi Peranti ---
+const DEVICE_CONFIG = {
+  'Peralatan ICT': {
+    'Smartboard panel': {},
+    'Peranti guru': { hasQty: true, maxQty: 12 },
+    'Tablet Lenovo': { hasQty: true, maxQty: 28, hasAsset: true, prefix: 'TAB-' }
+  },
+  'Peralatan KAIKup': {
+    'Visualiser': {},
+    'Lampu meja': { hasQty: true, maxQty: 5, hasAsset: true, prefix: 'LM-' },
+    'Embosser': {},
+    'Braille Display': { hasQty: true, maxQty: 3, hasAsset: true, prefix: 'BD-' },
+    'Mesin Braille': { hasQty: true, maxQty: 3, hasAsset: true, prefix: 'MB-' },
+    'PIAF': {},
+    'Thermoform': {},
+    'CCTV': {}
+  },
+  'Peralatan RBT': {
+    'Sam Labs': {},
+    'Robotik': { hasQty: true, maxQty: 5 },
+    'Arduino': { hasQty: true, maxQty: 5 }
+  }
+};
+
+const SENARAI_GURU = [
+  "AZIZ BIN TAHIR", "MOHAMAD ABIDIN BIN SIPEK", "LING MEE CHOO", "SALIHIN BIN AHMAD", 
+  "AIDA MASTURINA BINTI HAMKA", "AIFA NUR BESTARI BINTI RADUAN", "BRYAN ANAK CONSTANT", 
+  "CHRISTIAN SIMON", "DLIYANA ANAK JOHN", "EIFILISIA AMBER ANAK MERVIN", "FAZRI BIN BAKERI", 
+  "HAIROL BIN ISMAIL", "HILWA HAYATI BINTI MOHAMAD AJALAN", "JACQUELINE TIONG HOE DING", 
+  "JERIAH ANAK SIMON", "JIMMY ANAK PETER", "KHAIRI BIN SAHARI", "MARY JANE AMOI UMPANG ANAK DANIEL MAWAT", 
+  "MOHD RAFEEQ BIN SULAIMAN", "MUHAMMAD ZULHUSAINI BIN ABDUL WAHAB", "NUR HIDAYU BINTI YUSOP", 
+  "NURUL HUDA BTE MOHD IHWAN", "NUR AZLIN BINTI NORIZAN", "NUR FADZLIAH AMAL BINTI OSMAN", 
+  "SABARIAH BINTI SOLHI", "SYAEEZA LIANA BINTI RAMLI", "TENG RU YUN", "TING HUA EE", 
+  "TING YU YONG", "VANITHA A/P SUBRAMANIAM", "WONG PICK KING", "ZEPRINA ANAK BENIK", 
+  "NORMIRI BINTI ABDULLAH", "HAZUANI BINTI HIPNI", "HELLEN RANJA ANAK BELI", 
+  "NORAISYAH BINTI ASHARI", "KAMARIA BINTI BUJANG", "AZENI BIN MAT", "EVELYN SENA ANAK USSIK", 
+  "MARIATI BINTI JULAIHI", "ALEXANDER LIPA ANAK RANTIE"
+].sort();
+
+const SENARAI_KELAS = [
+  "1 BP", "2 BP", "3 BP", "4 BP", "5 BP", "6 BP", 
+  "1 BD", "3 BD", "4 BD", "5 BD", "6 BD", "4BL", "Lain-lain"
+];
+
+const SENARAI_KEGUNAAN = ["PDPC", "LDP", "PLC", "Lain-lain"];
+
+const INITIAL_FORM_STATE = {
+  date: new Date().toISOString().split('T')[0],
+  startTime: '',
+  endTime: '',
+  userName: '',
+  className: '',
+  customClassName: '',
+  kegunaan: '',
+  customKegunaan: '',
+  category: '',
+  device: '',
+  quantity: 1,
+  assetNumbers: [],
+  remarks: '',
+  signature: null
+};
+
+// --- Komponen Pad Tandatangan Tersuai ---
+const SignaturePad = ({ onSave, initialSignature }) => {
+  const canvasRef = useRef(null);
+  const [isDrawing, setIsDrawing] = useState(false);
+  const [hasSignature, setHasSignature] = useState(false);
+
+  useEffect(() => {
+    if (initialSignature) {
+      const canvas = canvasRef.current;
+      const ctx = canvas.getContext('2d');
+      const img = new Image();
+      img.onload = () => {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0);
+        setHasSignature(true);
+      };
+      img.src = initialSignature;
+    }
+  }, [initialSignature]);
+
+  const startDrawing = (e) => {
+    const canvas = canvasRef.current;
+    const ctx = canvas.getContext('2d');
+    const rect = canvas.getBoundingClientRect();
+    
+    let clientX, clientY;
+    if (e.touches && e.touches.length > 0) {
+      clientX = e.touches[0].clientX;
+      clientY = e.touches[0].clientY;
+    } else {
+      clientX = e.clientX;
+      clientY = e.clientY;
+    }
+
+    ctx.beginPath();
+    ctx.moveTo(clientX - rect.left, clientY - rect.top);
+    setIsDrawing(true);
+  };
+
+  const draw = (e) => {
+    if (!isDrawing) return;
+    e.preventDefault();
+
+    const canvas = canvasRef.current;
+    const ctx = canvas.getContext('2d');
+    const rect = canvas.getBoundingClientRect();
+    
+    let clientX, clientY;
+    if (e.touches && e.touches.length > 0) {
+      clientX = e.touches[0].clientX;
+      clientY = e.touches[0].clientY;
+    } else {
+      clientX = e.clientX;
+      clientY = e.clientY;
+    }
+
+    ctx.lineTo(clientX - rect.left, clientY - rect.top);
+    ctx.stroke();
+    setHasSignature(true);
+  };
+
+  const stopDrawing = () => {
+    if (isDrawing) {
+      setIsDrawing(false);
+      onSave(canvasRef.current.toDataURL('image/png'));
+    }
+  };
+
+  const clearSignature = () => {
+    const canvas = canvasRef.current;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    setHasSignature(false);
+    onSave(null);
+  };
+
+  return (
+    <div className="flex flex-col items-center">
+      <div className="border-2 border-gray-300 rounded-lg bg-white overflow-hidden shadow-sm">
+        <canvas
+          ref={canvasRef}
+          width={400}
+          height={150}
+          className="w-full max-w-[400px] h-[150px] touch-none cursor-crosshair"
+          onMouseDown={startDrawing}
+          onMouseMove={draw}
+          onMouseUp={stopDrawing}
+          onMouseOut={stopDrawing}
+          onTouchStart={startDrawing}
+          onTouchMove={draw}
+          onTouchEnd={stopDrawing}
+        />
+      </div>
+      <div className="flex justify-between w-full max-w-[400px] mt-2 text-sm text-gray-500">
+        <span>Tandatangan di dalam kotak</span>
+        <button 
+          type="button" 
+          onClick={clearSignature}
+          className="text-red-500 hover:text-red-700 font-medium no-print"
+        >
+          Padam Semula
+        </button>
+      </div>
+    </div>
+  );
+};
+
+// --- Komponen Aplikasi Utama ---
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [records, setRecords] = useState([]);
+  const [formData, setFormData] = useState(INITIAL_FORM_STATE);
+  const [isEditing, setIsEditing] = useState(false);
+  const [editId, setEditId] = useState(null);
+  const [filterCategory, setFilterCategory] = useState('Semua');
+  const [loading, setLoading] = useState(true);
+  const [showNotification, setShowNotification] = useState({ show: false, message: '', type: '' });
+  const [activeTab, setActiveTab] = useState('borang'); // 'borang' | 'senarai'
+
+  // 1. Pengesahan (Authentication)
+  useEffect(() => {
+    const initAuth = async () => {
+      try {
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          try {
+            // Cuba menggunakan token jika ada (selalunya gagal jika menggunakan konfigurasi Firebase tersendiri)
+            await signInWithCustomToken(auth, __initial_auth_token);
+          } catch (tokenError) {
+            console.warn('Ralat Token (kemungkinan kerana projek tersendiri). Menggunakan Anonymous Sign-In:', tokenError.message);
+            // Fallback kepada Anonymous Sign-in yang sesuai dengan projek anda
+            await signInAnonymously(auth);
+          }
+        } else {
+          await signInAnonymously(auth);
+        }
+      } catch (error) {
+        console.error('Auth error:', error);
+        if (error.code === 'auth/configuration-not-found' || error.message.includes('configuration-not-found')) {
+          setShowNotification({ 
+            show: true, 
+            message: 'Ralat: Sila aktifkan "Anonymous Sign-in" di Firebase Console (Authentication > Sign-in method).', 
+            type: 'error' 
+          });
+          setTimeout(() => setShowNotification({ show: false, message: '', type: '' }), 8000);
+        } else if (error.code === 'auth/operation-not-allowed') {
+           setShowNotification({ 
+            show: true, 
+            message: 'Ralat: Ciri "Anonymous" belum dibenarkan. Pergi ke Firebase Console untuk menghidupkannya.', 
+            type: 'error' 
+          });
+        }
+        // Pengguna fallback agar aplikasi tidak tersekat sepenuhnya
+        setUser({ uid: 'local-fallback-user' });
+      }
+    };
+    initAuth();
+
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      if (currentUser) {
+        setUser(currentUser);
+      }
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // 2. Mengambil Data (Fetch Data)
+  useEffect(() => {
+    if (!user) return;
+
+    const recordsRef = collection(db, 'artifacts', appId, 'public', 'data', 'ict_records');
+    
+    const unsubscribe = onSnapshot(recordsRef, (snapshot) => {
+      const fetchedRecords = snapshot.docs.map(doc => ({
+        id: doc.id,
+        ...doc.data()
+      }));
+      // Susun di dalam memori (yang terbaharu dahulu)
+      fetchedRecords.sort((a, b) => new Date(b.date + 'T' + (b.startTime||'00:00')) - new Date(a.date + 'T' + (a.startTime||'00:00')));
+      setRecords(fetchedRecords);
+      setLoading(false);
+    }, (error) => {
+      console.error("Error fetching records:", error);
+      setLoading(false);
+    });
+
+    return () => unsubscribe();
+  }, [user]);
+
+  // --- Pengendali Borang (Form Handlers) ---
+  const handleChange = (e) => {
+    const { name, value } = e.target;
+    setFormData(prev => ({ ...prev, [name]: value }));
+  };
+
+  const handleCategoryChange = (e) => {
+    setFormData(prev => ({
+      ...prev,
+      category: e.target.value,
+      device: '',
+      quantity: 1,
+      assetNumbers: []
+    }));
+  };
+
+  const handleDeviceChange = (e) => {
+    setFormData(prev => ({
+      ...prev,
+      device: e.target.value,
+      quantity: 1,
+      assetNumbers: []
+    }));
+  };
+
+  const handleQuantityChange = (e) => {
+    const qty = parseInt(e.target.value, 10);
+    setFormData(prev => {
+      const newAssets = [...prev.assetNumbers];
+      if (qty > newAssets.length) {
+        newAssets.push(...Array(qty - newAssets.length).fill(''));
+      } else if (qty < newAssets.length) {
+        newAssets.length = qty;
+      }
+      return { ...prev, quantity: qty, assetNumbers: newAssets };
+    });
+  };
+
+  const handleAssetChange = (index, value) => {
+    setFormData(prev => {
+      const newAssets = [...prev.assetNumbers];
+      newAssets[index] = value;
+      return { ...prev, assetNumbers: newAssets };
+    });
+  };
+
+  const handleSignatureSave = (signatureDataUrl) => {
+    setFormData(prev => ({ ...prev, signature: signatureDataUrl }));
+  };
+
+  const notify = (message, type = 'success') => {
+    setShowNotification({ show: true, message, type });
+    setTimeout(() => setShowNotification({ show: false, message: '', type: '' }), 3000);
+  };
+
+  // --- Operasi CRUD (CRUD Operations) ---
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!user) return;
+
+    if (!formData.date || !formData.startTime || !formData.endTime || !formData.userName || !formData.device || !formData.kegunaan) {
+      notify('Sila lengkapkan semua medan wajib', 'error');
+      return;
+    }
+
+    if (!formData.signature) {
+      notify('Sila berikan tandatangan', 'error');
+      return;
+    }
+
+    try {
+      const recordsRef = collection(db, 'artifacts', appId, 'public', 'data', 'ict_records');
+      
+      // Proses nilai "Lain-lain" tersuai
+      const finalClassName = formData.className === 'Lain-lain' ? formData.customClassName : formData.className;
+      const finalKegunaan = formData.kegunaan === 'Lain-lain' ? formData.customKegunaan : formData.kegunaan;
+
+      const payload = {
+        date: formData.date,
+        startTime: formData.startTime,
+        endTime: formData.endTime,
+        userName: formData.userName,
+        className: finalClassName || '',
+        kegunaan: finalKegunaan || '',
+        category: formData.category,
+        device: formData.device,
+        quantity: formData.quantity,
+        assetNumbers: formData.assetNumbers,
+        remarks: formData.remarks,
+        signature: formData.signature,
+        userId: user.uid,
+        updatedAt: serverTimestamp()
+      };
+
+      if (isEditing && editId) {
+        await updateDoc(doc(recordsRef, editId), payload);
+        notify('Rekod berjaya dikemaskini!');
+      } else {
+        payload.createdAt = serverTimestamp();
+        await addDoc(recordsRef, payload);
+        notify('Rekod baharu berjaya disimpan!');
+      }
+
+      setFormData(INITIAL_FORM_STATE);
+      setIsEditing(false);
+      setEditId(null);
+      setActiveTab('senarai'); // Tukar kepada tab senarai selepas menyimpan
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (error) {
+      console.error("Error saving document: ", error);
+      notify('Ralat semasa menyimpan rekod', 'error');
+    }
+  };
+
+  const handleEdit = (record) => {
+    let editData = { ...record, customClassName: '', customKegunaan: '' };
+
+    // Pemetaan terbalik untuk logik "Lain-lain"
+    if (record.className && !SENARAI_KELAS.includes(record.className)) {
+      editData.className = 'Lain-lain';
+      editData.customClassName = record.className;
+    }
+    
+    if (record.kegunaan && !SENARAI_KEGUNAAN.includes(record.kegunaan)) {
+      editData.kegunaan = 'Lain-lain';
+      editData.customKegunaan = record.kegunaan;
+    }
+
+    setFormData(editData);
+    setIsEditing(true);
+    setEditId(record.id);
+    setActiveTab('borang'); // Beralih ke tab borang untuk menyunting
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleDelete = async (id) => {
+    if (!user) return;
+    if (window.confirm('Adakah anda pasti mahu memadam rekod ini?')) {
+      try {
+        await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'ict_records', id));
+        notify('Rekod berjaya dipadam');
+      } catch (error) {
+        console.error("Error deleting document: ", error);
+        notify('Ralat semasa memadam rekod', 'error');
+      }
+    }
+  };
+
+  const cancelEdit = () => {
+    setFormData(INITIAL_FORM_STATE);
+    setIsEditing(false);
+    setEditId(null);
+  };
+
+  // --- Fungsi Cetak (Print Functionality) ---
+  const handlePrint = () => {
+    window.print();
+  };
+
+  // --- Pembantu (Helpers) ---
+  const currentDeviceConfig = formData.category && formData.device 
+    ? DEVICE_CONFIG[formData.category]?.[formData.device] 
+    : null;
+
+  const filteredRecords = records.filter(r => 
+    filterCategory === 'Semua' || r.category === filterCategory
+  );
+
+  return (
+    <div className="min-h-screen bg-slate-50 font-sans text-gray-800">
+      
+      {/* --- Gaya Cetak (Print Styles) --- */}
+      <style>{`
+        @media print {
+          body { background-color: white; }
+          .no-print { display: none !important; }
+          .print-only { display: block !important; }
+          .print-container { padding: 0; margin: 0; max-width: 100%; }
+          @page { size: landscape; margin: 1cm; }
+          .print-table { width: 100%; border-collapse: collapse; font-size: 10px; }
+          .print-table th, .print-table td { border: 1px solid #000; padding: 4px; text-align: left; }
+          .print-table th { background-color: #f3f4f6 !important; -webkit-print-color-adjust: exact; }
+          .signature-img { max-height: 30px; }
+          
+          /* Paksa paparan Senarai ketika mencetak, sembunyikan Borang */
+          .section-borang { display: none !important; }
+          .section-senarai { display: block !important; }
+        }
+      `}</style>
+
+      {/* Pengepala (Header) */}
+      <header className="bg-blue-700 text-white p-6 shadow-md no-print">
+        <div className="max-w-6xl mx-auto flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <Monitor size={32} />
+            <h1 className="text-xl sm:text-2xl font-bold">Sistem Rekod ICT SKPK Miri</h1>
+          </div>
+          <button 
+            onClick={handlePrint}
+            className="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg transition-colors border border-blue-400 shadow-sm"
+          >
+            <Printer size={18} />
+            <span className="hidden sm:inline">Cetak PDF</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Tab Navigasi */}
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-6 no-print">
+        <div className="flex gap-2 border-b border-gray-200">
+          <button
+            onClick={() => setActiveTab('borang')}
+            className={`flex items-center gap-2 px-6 py-3 font-medium text-sm transition-colors rounded-t-lg
+              ${activeTab === 'borang' 
+                ? 'bg-white text-blue-600 border-t border-l border-r border-gray-200 shadow-[0_-2px_4px_rgba(0,0,0,0.02)] relative top-[1px]' 
+                : 'text-gray-500 hover:bg-gray-100'}`}
+          >
+            <FileText size={18} />
+            Borang Penggunaan
+          </button>
+          <button
+            onClick={() => setActiveTab('senarai')}
+            className={`flex items-center gap-2 px-6 py-3 font-medium text-sm transition-colors rounded-t-lg
+              ${activeTab === 'senarai' 
+                ? 'bg-white text-blue-600 border-t border-l border-r border-gray-200 shadow-[0_-2px_4px_rgba(0,0,0,0.02)] relative top-[1px]' 
+                : 'text-gray-500 hover:bg-gray-100'}`}
+          >
+            <List size={18} />
+            Senarai Rekod ({records.length})
+          </button>
+        </div>
+      </div>
+
+      {/* Pemberitahuan (Notification Toast) */}
+      {showNotification.show && (
+        <div className={`fixed top-4 right-4 z-50 px-6 py-3 rounded-lg shadow-lg flex items-center gap-2 transform transition-all no-print ${
+          showNotification.type === 'error' ? 'bg-red-500 text-white' : 'bg-green-500 text-white'
+        }`}>
+          {showNotification.type === 'error' ? <XCircle size={20}/> : <CheckCircle size={20}/>}
+          {showNotification.message}
+        </div>
+      )}
+
+      <main className="max-w-6xl mx-auto p-4 sm:p-6 print-container">
+        
+        {/* =========================================
+            TAB 1: BAHAGIAN BORANG (Sembunyi waktu cetak) 
+            ========================================= */}
+        <section className={`section-borang bg-white rounded-b-xl rounded-tr-xl shadow-sm border border-gray-200 overflow-hidden no-print ${activeTab === 'borang' ? 'block' : 'hidden'}`}>
+          <div className="bg-gray-50 border-b border-gray-200 px-6 py-4 flex justify-between items-center">
+            <h2 className="text-lg font-semibold text-gray-700 flex items-center gap-2">
+              <PenTool size={20} className="text-blue-600"/>
+              {isEditing ? 'Kemaskini Rekod' : 'Borang Penggunaan Baharu'}
+            </h2>
+            {isEditing && (
+              <button onClick={cancelEdit} className="text-sm text-gray-500 hover:text-gray-700 underline">
+                Batal Kemaskini
+              </button>
+            )}
+          </div>
+          
+          <form onSubmit={handleSubmit} className="p-6 space-y-6">
+            {/* Baris 1: Tarikh & Masa */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1 flex items-center gap-1">
+                  <Calendar size={16}/> Tarikh
+                </label>
+                <input 
+                  type="date" 
+                  name="date"
+                  value={formData.date}
+                  onChange={handleChange}
+                  required
+                  className="w-full border border-gray-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition bg-white"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1 flex items-center gap-1">
+                  <Clock size={16}/> Masa Mula
+                </label>
+                <input 
+                  type="time" 
+                  name="startTime"
+                  value={formData.startTime}
+                  onChange={handleChange}
+                  required
+                  className="w-full border border-gray-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition bg-white"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1 flex items-center gap-1">
+                  <Clock size={16}/> Masa Hingga
+                </label>
+                <input 
+                  type="time" 
+                  name="endTime"
+                  value={formData.endTime}
+                  onChange={handleChange}
+                  required
+                  className="w-full border border-gray-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition bg-white"
+                />
+              </div>
+            </div>
+
+            {/* Baris 2: Pengguna, Kelas & Tujuan */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1 flex items-center gap-1">
+                  <User size={16}/> Nama Guru / Pengguna
+                </label>
+                <select 
+                  name="userName"
+                  value={formData.userName}
+                  onChange={handleChange}
+                  required
+                  className="w-full border border-gray-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition bg-white"
+                >
+                  <option value="">-- Pilih Guru --</option>
+                  {SENARAI_GURU.map(guru => (
+                    <option key={guru} value={guru}>{guru}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1 flex items-center gap-1">
+                  <BookOpen size={16}/> Kelas / Kumpulan
+                </label>
+                <div className="space-y-2">
+                  <select 
+                    name="className"
+                    value={formData.className}
+                    onChange={handleChange}
+                    required
+                    className="w-full border border-gray-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition bg-white"
+                  >
+                    <option value="">-- Pilih Kelas --</option>
+                    {SENARAI_KELAS.map(kls => (
+                      <option key={kls} value={kls}>{kls}</option>
+                    ))}
+                  </select>
+                  {formData.className === 'Lain-lain' && (
+                    <input 
+                      type="text" 
+                      name="customClassName"
+                      placeholder="Cth: Kelab ICT, Panitia BM..."
+                      value={formData.customClassName}
+                      onChange={handleChange}
+                      required
+                      className="w-full border border-gray-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition bg-white"
+                    />
+                  )}
+                </div>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1 flex items-center gap-1">
+                  <Briefcase size={16}/> Kegunaan
+                </label>
+                <div className="space-y-2">
+                  <select 
+                    name="kegunaan"
+                    value={formData.kegunaan}
+                    onChange={handleChange}
+                    required
+                    className="w-full border border-gray-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition bg-white"
+                  >
+                    <option value="">-- Pilih Kegunaan --</option>
+                    {SENARAI_KEGUNAAN.map(guna => (
+                      <option key={guna} value={guna}>{guna}</option>
+                    ))}
+                  </select>
+                  {formData.kegunaan === 'Lain-lain' && (
+                    <input 
+                      type="text" 
+                      name="customKegunaan"
+                      placeholder="Cth: Pinjam untuk kegunaan guru..."
+                      value={formData.customKegunaan}
+                      onChange={handleChange}
+                      required
+                      className="w-full border border-gray-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition bg-white"
+                    />
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Baris 3: Pemilihan Peranti */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 bg-blue-50 p-4 rounded-lg border border-blue-100">
+              <div className="lg:col-span-1">
+                <label className="block text-sm font-medium text-gray-700 mb-1">Kategori</label>
+                <select 
+                  name="category"
+                  value={formData.category}
+                  onChange={handleCategoryChange}
+                  required
+                  className="w-full border border-gray-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none bg-white"
+                >
+                  <option value="">-- Pilih Kategori --</option>
+                  {Object.keys(DEVICE_CONFIG).map(cat => (
+                    <option key={cat} value={cat}>{cat}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="lg:col-span-1">
+                <label className="block text-sm font-medium text-gray-700 mb-1">Jenis Peranti</label>
+                <select 
+                  name="device"
+                  value={formData.device}
+                  onChange={handleDeviceChange}
+                  required
+                  disabled={!formData.category}
+                  className="w-full border border-gray-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none disabled:bg-gray-100 bg-white"
+                >
+                  <option value="">-- Pilih Peranti --</option>
+                  {formData.category && Object.keys(DEVICE_CONFIG[formData.category]).map(dev => (
+                    <option key={dev} value={dev}>{dev}</option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Kuantiti Dinamik */}
+              {currentDeviceConfig?.hasQty && (
+                <div className="lg:col-span-1">
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Kuantiti (Max: {currentDeviceConfig.maxQty})</label>
+                  <select
+                    name="quantity"
+                    value={formData.quantity}
+                    onChange={handleQuantityChange}
+                    className="w-full border border-gray-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none bg-white"
+                  >
+                    {Array.from({ length: currentDeviceConfig.maxQty }, (_, i) => i + 1).map(num => (
+                      <option key={num} value={num}>{num}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Nombor Aset Dinamik */}
+              {currentDeviceConfig?.hasAsset && (
+                <div className="lg:col-span-4 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 mt-2">
+                   <div className="col-span-full mb-1">
+                     <label className="block text-sm font-medium text-gray-700">Pilih Nombor Aset</label>
+                   </div>
+                   {Array.from({ length: formData.quantity }).map((_, idx) => (
+                     <div key={idx}>
+                       <select
+                         value={formData.assetNumbers[idx] || ''}
+                         onChange={(e) => handleAssetChange(idx, e.target.value)}
+                         required
+                         className="w-full border border-gray-300 rounded-md p-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white"
+                       >
+                         <option value="">-- Aset {idx + 1} --</option>
+                         {Array.from({ length: currentDeviceConfig.maxQty }, (_, i) => i + 1).map(num => (
+                           <option key={num} value={`${currentDeviceConfig.prefix || ''}${num}`}>
+                             {currentDeviceConfig.prefix || 'No. '}{num}
+                           </option>
+                         ))}
+                       </select>
+                     </div>
+                   ))}
+                </div>
+              )}
+            </div>
+
+            {/* Baris 4: Makluman & Tandatangan */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Makluman atau Aduan (Pilihan)</label>
+                <textarea 
+                  name="remarks"
+                  rows="6"
+                  placeholder="Catatkan sebarang masalah atau aduan peralatan..."
+                  value={formData.remarks}
+                  onChange={handleChange}
+                  className="w-full border border-gray-300 rounded-lg p-3 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition resize-none bg-white"
+                ></textarea>
+              </div>
+              <div className="flex flex-col items-center justify-center bg-gray-50 border border-dashed border-gray-300 p-4 rounded-lg">
+                <label className="block text-sm font-medium text-gray-700 mb-3 w-full text-center">E-Tandatangan</label>
+                <SignaturePad 
+                  onSave={handleSignatureSave} 
+                  initialSignature={isEditing ? formData.signature : null}
+                  key={isEditing ? `edit-${editId}` : 'new'} 
+                />
+                {!formData.signature && (
+                  <p className="text-xs text-red-500 mt-2">* Tandatangan wajib dilengkapkan</p>
+                )}
+              </div>
+            </div>
+
+            {/* Butang Hantar (Submit Button) */}
+            <div className="flex justify-end pt-4 border-t border-gray-100">
+              <button 
+                type="submit" 
+                className={`flex items-center gap-2 px-6 py-3 rounded-lg text-white font-medium transition-all shadow-md
+                  ${isEditing ? 'bg-teal-600 hover:bg-teal-700' : 'bg-blue-600 hover:bg-blue-700'}`}
+              >
+                {isEditing ? <Save size={20}/> : <PlusCircle size={20}/>}
+                {isEditing ? 'Kemaskini Rekod' : 'Simpan Rekod'}
+              </button>
+            </div>
+          </form>
+        </section>
+
+
+        {/* =========================================
+            TAB 2: BAHAGIAN SENARAI (Sentiasa terpapar waktu cetak)
+            ========================================= */}
+        <section className={`section-senarai bg-white rounded-b-xl rounded-tr-xl shadow-sm border border-gray-200 overflow-hidden ${activeTab === 'senarai' ? 'block' : 'hidden print:block'}`}>
+          {/* Pengepala & Penapis (Sembunyi waktu cetak) */}
+          <div className="bg-gray-50 border-b border-gray-200 px-6 py-4 flex flex-col sm:flex-row justify-between items-center gap-4 no-print">
+            <h2 className="text-lg font-semibold text-gray-700 flex items-center gap-2">
+              <List size={20} className="text-blue-600"/>
+              Rekod Penggunaan Keseluruhan
+            </h2>
+            <div className="flex items-center gap-2">
+              <label className="text-sm text-gray-600 font-medium">Tapis Kategori:</label>
+              <select 
+                value={filterCategory}
+                onChange={(e) => setFilterCategory(e.target.value)}
+                className="border border-gray-300 rounded-lg p-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white"
+              >
+                <option value="Semua">Semua Kategori</option>
+                {Object.keys(DEVICE_CONFIG).map(cat => (
+                  <option key={cat} value={cat}>{cat}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Pengepala Untuk Cetakan Sahaja */}
+          <div className="hidden print-only text-center py-4">
+            <h2 className="text-xl font-bold uppercase">Laporan Rekod Penggunaan ICT Sekolah</h2>
+            <p className="text-sm text-gray-600 mt-1">
+              Kategori: {filterCategory} | Dicetak pada: {new Date().toLocaleDateString('ms-MY')}
+            </p>
+          </div>
+
+          <div className="overflow-x-auto w-full">
+            {loading ? (
+              <div className="p-8 text-center text-gray-500 no-print">Memuat turun data...</div>
+            ) : filteredRecords.length === 0 ? (
+              <div className="p-8 text-center text-gray-500 no-print">Tiada rekod dijumpai.</div>
+            ) : (
+              <table className="w-full text-left print-table">
+                <thead className="bg-gray-50 border-b border-gray-200 text-sm text-gray-600">
+                  <tr>
+                    <th className="p-4 font-semibold whitespace-nowrap">Tarikh & Masa</th>
+                    <th className="p-4 font-semibold">Pengguna & Kelas</th>
+                    <th className="p-4 font-semibold">Kegunaan</th>
+                    <th className="p-4 font-semibold">Kategori & Peranti</th>
+                    <th className="p-4 font-semibold">Kuantiti & Aset</th>
+                    <th className="p-4 font-semibold">Aduan / Makluman</th>
+                    <th className="p-4 font-semibold text-center">Tandatangan</th>
+                    <th className="p-4 font-semibold text-center no-print">Tindakan</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 text-sm">
+                  {filteredRecords.map((record) => (
+                    <tr key={record.id} className="hover:bg-gray-50 transition-colors">
+                      <td className="p-4 align-top whitespace-nowrap">
+                        <div className="font-medium text-gray-800">{new Date(record.date).toLocaleDateString('ms-MY')}</div>
+                        <div className="text-gray-500 text-xs mt-1">
+                          {record.startTime} - {record.endTime}
+                        </div>
+                      </td>
+                      <td className="p-4 align-top">
+                        <div className="font-medium text-gray-800">{record.userName}</div>
+                        <div className="text-gray-500 text-xs mt-1">Kelas: {record.className || '-'}</div>
+                      </td>
+                      <td className="p-4 align-top">
+                        <span className="inline-block px-2 py-1 bg-indigo-50 text-indigo-700 text-xs rounded-md font-medium">
+                          {record.kegunaan || '-'}
+                        </span>
+                      </td>
+                      <td className="p-4 align-top">
+                        <div className="text-xs text-blue-600 font-semibold mb-1">{record.category}</div>
+                        <div className="text-gray-800">{record.device}</div>
+                      </td>
+                      <td className="p-4 align-top">
+                        <div className="text-gray-800">Qty: {record.quantity || 1}</div>
+                        {record.assetNumbers && record.assetNumbers.length > 0 && record.assetNumbers[0] !== "" && (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {record.assetNumbers.map((asset, idx) => (
+                              <span key={idx} className="inline-block bg-gray-100 text-gray-600 text-[10px] px-2 py-0.5 rounded border border-gray-200">
+                                {asset}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </td>
+                      <td className="p-4 align-top text-gray-600 max-w-[150px] break-words">
+                        {record.remarks || '-'}
+                      </td>
+                      <td className="p-4 align-top text-center">
+                        {record.signature ? (
+                          <img 
+                            src={record.signature} 
+                            alt="Tandatangan" 
+                            className="h-10 mx-auto object-contain signature-img bg-white"
+                          />
+                        ) : '-'}
+                      </td>
+                      <td className="p-4 align-top text-center no-print">
+                        <div className="flex items-center justify-center gap-2">
+                          <button 
+                            onClick={() => handleEdit(record)}
+                            className="p-1.5 text-blue-600 hover:bg-blue-100 rounded transition-colors"
+                            title="Kemaskini"
+                          >
+                            <Edit size={18}/>
+                          </button>
+                          <button 
+                            onClick={() => handleDelete(record.id)}
+                            className="p-1.5 text-red-600 hover:bg-red-100 rounded transition-colors"
+                            title="Padam"
+                          >
+                            <Trash2 size={18}/>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </section>
+
+      </main>
+
+      {/* Ikon Lucide asas untuk Pemetaan Pemberitahuan */}
+      <svg width="0" height="0" className="hidden">
+        <defs>
+          <symbol id="CheckCircle" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+            <polyline points="22 4 12 14.01 9 11.01"></polyline>
+          </symbol>
+          <symbol id="XCircle" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="15" y1="9" x2="9" y2="15"></line>
+            <line x1="9" y1="9" x2="15" y2="15"></line>
+          </symbol>
+        </defs>
+      </svg>
+    </div>
+  );
+}
+
+// Wrapper Ikon Ringkas untuk pemberitahuan
+const CheckCircle = ({size}) => <svg width={size} height={size}><use href="#CheckCircle"/></svg>;
+const XCircle = ({size}) => <svg width={size} height={size}><use href="#XCircle"/></svg>;
