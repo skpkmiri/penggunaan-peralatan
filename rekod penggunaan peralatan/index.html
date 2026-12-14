@@ -182,7 +182,7 @@
 
                     <div id="assetNumbersWrapper" class="lg:col-span-4 hidden mt-2">
                         <div class="col-span-full mb-1">
-                            <label class="block text-sm font-medium text-gray-700">Pilih Nombor Aset</label>
+                            <label id="assetLabel" class="block text-sm font-medium text-gray-700">Pilih Nombor Aset</label>
                         </div>
                         <div id="assetSelectors" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
                             <!-- Generated dynamically -->
@@ -269,6 +269,18 @@
 
     </main>
 
+    <!-- Custom Delete Confirmation Modal -->
+    <div id="deleteModal" class="fixed inset-0 bg-black/50 z-50 hidden flex items-center justify-center p-4 no-print">
+        <div class="bg-white rounded-xl max-w-sm w-full p-6 shadow-xl">
+            <h3 class="text-lg font-bold text-gray-800 mb-2">Sahkan Pemadaman</h3>
+            <p class="text-sm text-gray-600 mb-6">Adakah anda pasti mahu memadam rekod ini? Tindakan ini tidak boleh diundur.</p>
+            <div class="flex justify-end gap-3">
+                <button type="button" onclick="closeDeleteModal()" class="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg transition-colors">Batal</button>
+                <button type="button" id="confirmDeleteBtn" class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors">Padam</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Firebase SDK (Modular) -->
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.9.0/firebase-app.js";
@@ -293,13 +305,16 @@
         let allRecords = [];
         let isEditing = false;
         let editId = null;
+        let pendingDeleteId = null;
 
         // --- Data & Constants ---
         const DEVICE_CONFIG = {
             'Peralatan ICT': {
                 'Smartboard panel': {},
                 'Peranti guru': { hasQty: true, maxQty: 12 },
-                'Tablet Lenovo': { hasQty: true, maxQty: 28, hasAsset: true, prefix: 'TAB-' }
+                'Tablet Lenovo': { hasQty: true, maxQty: 28, hasAsset: true, prefix: 'TAB-' },
+                'Komputer Meja': { hasQty: true, maxQty: 9, hasAsset: true, prefix: '', assetTitle: 'Pilih Nombor Komputer', itemLabel: 'Komputer', optionPrefix: 'Komputer ' },
+                'Chromebook': { hasQty: true, maxQty: 4, hasAsset: true, prefix: 'CB ', assetTitle: 'Pilih No Chromebook', itemLabel: 'Chromebook', optionPrefix: 'CB ' }
             },
             'Peralatan KAIKup': {
                 'Visualiser': {},
@@ -473,22 +488,28 @@
             const qty = parseInt(document.getElementById('quantity').value || 1);
             const assetWrapper = document.getElementById('assetNumbersWrapper');
             const assetContainer = document.getElementById('assetSelectors');
+            const assetLabel = document.getElementById('assetLabel');
             
             const config = DEVICE_CONFIG[cat]?.[dev];
             
             if (config?.hasAsset) {
                 assetWrapper.classList.remove('hidden');
+                assetLabel.textContent = config.assetTitle || 'Pilih Nombor Aset';
                 assetContainer.innerHTML = '';
+                
+                const itemLabel = config.itemLabel || 'Aset';
+                const optionPrefix = config.optionPrefix !== undefined ? config.optionPrefix : (config.prefix || 'No. ');
+                const valuePrefix = config.prefix !== undefined ? config.prefix : '';
                 
                 for(let i=0; i<qty; i++){
                     const sel = document.createElement('select');
                     sel.className = 'asset-input w-full border border-gray-300 rounded-md p-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white';
                     sel.required = true;
                     
-                    let options = `<option value="">-- Aset ${i+1} --</option>`;
+                    let options = `<option value="">-- ${itemLabel} ${i+1} --</option>`;
                     for(let j=1; j<=config.maxQty; j++){
-                        const val = `${config.prefix || ''}${j}`;
-                        options += `<option value="${val}">${config.prefix || 'No. '}${j}</option>`;
+                        const val = `${valuePrefix}${j}`;
+                        options += `<option value="${val}">${optionPrefix}${j}</option>`;
                     }
                     sel.innerHTML = options;
                     assetContainer.appendChild(sel);
@@ -596,7 +617,10 @@
                 if(record.assetNumbers && record.assetNumbers.length > 0) {
                     assetsHtml = '<div class="mt-1 flex flex-wrap gap-1">';
                     record.assetNumbers.forEach(a => {
-                        if(a) assetsHtml += `<span class="inline-block bg-gray-100 text-gray-600 text-[10px] px-2 py-0.5 rounded border border-gray-200">${a}</span>`;
+                        if(a) {
+                            const displayAsset = record.device === 'Komputer Meja' ? `Komputer ${a}` : a;
+                            assetsHtml += `<span class="inline-block bg-gray-100 text-gray-600 text-[10px] px-2 py-0.5 rounded border border-gray-200">${displayAsset}</span>`;
+                        }
                     });
                     assetsHtml += '</div>';
                 }
@@ -781,17 +805,28 @@
             resetForm();
         };
 
-        window.deleteRecord = async function(id) {
-            if(confirm("Adakah anda pasti mahu memadam rekod ini?")) {
-                try {
-                    await deleteDoc(doc(db, 'records', id));
-                    notify("Rekod dipadam.");
-                } catch(e) {
-                    console.error(e);
-                    notify("Gagal memadam", true);
-                }
-            }
+        window.deleteRecord = function(id) {
+            pendingDeleteId = id;
+            document.getElementById('deleteModal').classList.remove('hidden');
         };
+
+        window.closeDeleteModal = function() {
+            pendingDeleteId = null;
+            document.getElementById('deleteModal').classList.add('hidden');
+        };
+
+        document.getElementById('confirmDeleteBtn').addEventListener('click', async () => {
+            if (!pendingDeleteId) return;
+            try {
+                await deleteDoc(doc(db, 'records', pendingDeleteId));
+                notify("Rekod dipadam.");
+            } catch(e) {
+                console.error(e);
+                notify("Gagal memadam", true);
+            } finally {
+                closeDeleteModal();
+            }
+        });
 
         function resetForm() {
             document.getElementById('recordForm').reset();
